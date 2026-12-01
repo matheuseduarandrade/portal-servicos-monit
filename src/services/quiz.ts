@@ -1,7 +1,11 @@
 import { call } from './api'
 
 export const NIVEIS_QUIZ = ['Fácil', 'Médio', 'Difícil'] as const
-export type NivelQuiz = (typeof NIVEIS_QUIZ)[number]
+/** Nível interno das questões de um formulário (que tem uma etapa só). */
+export const NIVEL_UNICO = 'Único' as const
+export type NivelQuiz = (typeof NIVEIS_QUIZ)[number] | typeof NIVEL_UNICO
+/** trilha = 3 etapas com certificado · formulario = 1 etapa, só pontos */
+export type TipoQuiz = 'trilha' | 'formulario'
 export const CATEGORIAS_QUIZ = ['Sistemas', 'Processos', 'Ferramentas', 'Geral'] as const
 
 export interface NivelTrilha {
@@ -16,6 +20,7 @@ export interface NivelTrilha {
 
 export interface Trilha {
   id: string
+  tipo: TipoQuiz
   manual_id: string
   titulo: string
   descricao: string | null
@@ -43,7 +48,7 @@ export interface QuestaoInput {
 export interface TentativaIniciada {
   tentativa_id: string
   numero: number
-  trilha: { id: string; titulo: string; nota_minima: number }
+  trilha: { id: string; titulo: string; nota_minima: number; tipo: TipoQuiz }
   nivel: NivelQuiz
   tempo_min: number
   iniciado_em: string
@@ -93,7 +98,7 @@ export interface Certificado {
 }
 
 export interface TentativaResumo {
-  id: string; trilha_id: string; trilha_titulo: string; nivel: NivelQuiz; numero: number
+  id: string; trilha_id: string; trilha_titulo: string; trilha_tipo: TipoQuiz; nivel: NivelQuiz; numero: number
   status: string; total: number; acertos: number; erros: number; percentual: number; pontos: number
   aprovado: boolean; data: string; hora: string
   usuario?: { id: string; nome: string; foto_url: string | null; excluido: boolean }
@@ -135,7 +140,7 @@ export async function baixarCertificado(id: string): Promise<void> {
 
 // ── Administração ───────────────────────────────────────────────────────────
 export interface TrilhaInput {
-  manual_id?: string; titulo?: string; descricao?: string; categoria?: string
+  tipo?: TipoQuiz; manual_id?: string; titulo?: string; descricao?: string; categoria?: string
   nota_minima?: number; tempo_min?: number; carga_horaria?: string | null; ativo?: boolean
 }
 export const criarTrilha = (body: TrilhaInput) => call<Trilha>('quiz.trilhas.criar', body as never)
@@ -144,6 +149,12 @@ export const fetchQuestoes = (trilha_id: string, nivel?: NivelQuiz) =>
   call<QuestaoAdmin[]>('quiz.questoes.listar', { trilha_id, nivel })
 export const criarQuestao = (body: QuestaoInput) => call<QuestaoAdmin>('quiz.questoes.criar', body as never)
 export const atualizarQuestao = (id: string, body: Partial<QuestaoInput>) => call<QuestaoAdmin>('quiz.questoes.atualizar', { id, ...body } as never)
+/** Cadastro em lote: as questões já vêm organizadas (ver lib/quizImport.ts). */
+export interface QuestaoImportada {
+  nivel: NivelQuiz; tipo: 'multipla' | 'vf'; enunciado: string; opcoes: string[]; correta: number; explicacao?: string
+}
+export const importarQuestoes = (trilha_id: string, questoes: QuestaoImportada[]) =>
+  call<{ importadas: number; por_nivel: Record<string, number> }>('quiz.questoes.importar', { trilha_id, questoes } as never)
 export const removerQuestao = (id: string) => call<{ ok: boolean }>('quiz.questoes.remover', { id })
 export const fetchTodasTentativas = (params?: { q?: string; trilha_id?: string; nivel?: string }) =>
   call<TentativaResumo[]>('quiz.tentativas', params ?? {})

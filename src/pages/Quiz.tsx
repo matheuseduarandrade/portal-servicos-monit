@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
   Trophy, Star, Target, Award, Loader2, Settings, Clock, HelpCircle, CheckCircle2, Lock, Play,
-  Download, Mail, History, Flame, BarChart3,
+  Download, Mail, History, Flame, BarChart3, ClipboardList,
 } from 'lucide-react'
 import { Card, Badge, Button } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
@@ -13,7 +13,7 @@ import { formatDate } from '@/lib/utils'
 import {
   fetchTrilhas, fetchRanking, fetchResumo, fetchMeusCertificados, fetchMinhasTentativas,
   baixarCertificado, reenviarCertificado, CATEGORIAS_QUIZ,
-  type Periodo, type Trilha,
+  NIVEL_UNICO, type Periodo, type TipoQuiz, type Trilha,
 } from '@/services/quiz'
 
 const PERIODOS: { id: Periodo; label: string }[] = [
@@ -33,6 +33,7 @@ export default function Quiz() {
   const destaqueId = params.get('trilha')
 
   const [categoria, setCategoria] = useState('Todos')
+  const [tipoFiltro, setTipoFiltro] = useState<'todos' | TipoQuiz>('todos')
   const [periodo, setPeriodo] = useState<Periodo>('mes')
   const [certsAberto, setCertsAberto] = useState(false)
   const [histAberto, setHistAberto] = useState(false)
@@ -41,7 +42,7 @@ export default function Quiz() {
   const { data: resumo } = useQuery({ queryKey: ['quiz-resumo'], queryFn: fetchResumo })
   const { data: ranking } = useQuery({ queryKey: ['quiz-ranking', periodo], queryFn: () => fetchRanking(periodo) })
 
-  const filtradas = trilhas.filter((t) => categoria === 'Todos' || t.categoria === categoria)
+  const filtradas = trilhas.filter((t) => (categoria === 'Todos' || t.categoria === categoria) && (tipoFiltro === 'todos' || t.tipo === tipoFiltro))
   const nivel = resumo?.nivel
   const pctNivel = nivel && nivel.proximo_minimo
     ? Math.min(100, Math.round(((nivel.pontos - nivel.minimo) / (nivel.proximo_minimo - nivel.minimo)) * 100))
@@ -60,7 +61,7 @@ export default function Quiz() {
             <p className="text-sm text-white/80 mt-2">Teste seus conhecimentos, acumule pontos, conquiste certificados e suba no ranking!</p>
             {admin && (
               <Button variant="outline" size="sm" className="mt-4 !border-white/40 !text-white hover:!bg-white/10" onClick={() => navigate('/quiz/admin')}>
-                <Settings size={14} /> Gerenciar trilhas
+                <Settings size={14} /> Gerenciar quizzes
               </Button>
             )}
           </div>
@@ -89,9 +90,20 @@ export default function Quiz() {
             ))}
           </div>
 
-          <h2 className="font-display font-semibold text-lg flex items-center gap-2 mb-4">
-            <Flame size={18} className="text-orange-500" /> Trilhas de conhecimento
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <h2 className="font-display font-semibold text-lg flex items-center gap-2">
+              <Flame size={18} className="text-orange-500" /> Quizzes
+            </h2>
+            <div className="flex gap-1.5">
+              {([['todos', 'Todos'], ['trilha', 'Trilhas'], ['formulario', 'Formulários']] as const).map(([v, l]) => (
+                <button key={v} onClick={() => setTipoFiltro(v)}
+                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
+                    tipoFiltro === v ? 'bg-ink-900 text-white border-ink-900 dark:bg-white dark:text-ink-900' : 'border-slate-200 dark:border-white/10 text-slate-500 hover:border-brand-400'}`}>
+                  {l}
+                </button>
+              ))}
+            </div>
+          </div>
 
           {isLoading ? (
             <div className="flex justify-center py-16 text-slate-400"><Loader2 size={20} className="animate-spin mr-2" /> Carregando...</div>
@@ -103,8 +115,8 @@ export default function Quiz() {
           ) : filtradas.length === 0 ? (
             <div className="text-center py-16 text-slate-400">
               <HelpCircle size={36} className="mx-auto mb-3 opacity-30" />
-              <p className="text-sm">Nenhuma trilha disponível {categoria !== 'Todos' ? `em ${categoria}` : 'ainda'}.</p>
-              {admin && <p className="text-xs mt-1 text-brand-500">Use "Gerenciar trilhas" para criar a primeira.</p>}
+              <p className="text-sm">Nenhum quiz disponível {categoria !== 'Todos' ? `em ${categoria}` : 'ainda'}.</p>
+              {admin && <p className="text-xs mt-1 text-brand-500">Use "Gerenciar quizzes" para criar o primeiro.</p>}
             </div>
           ) : (
             <div className="grid md:grid-cols-2 gap-4">
@@ -225,6 +237,7 @@ function LinhaRanking({ i }: { i: { posicao: number; nome: string; foto_url: str
 function TrilhaCard({ t, destaque, onIniciar, onCertificados }: {
   t: Trilha; destaque: boolean; onIniciar: (n: string) => void; onCertificados: () => void
 }) {
+  if (t.tipo === 'formulario') return <FormularioCard t={t} destaque={destaque} onIniciar={() => onIniciar(NIVEL_UNICO)} />
   const aprovados = t.niveis.filter((n) => n.aprovado).length
   return (
     <Card className={`flex flex-col ${destaque ? 'ring-2 ring-brand-500' : ''}`}>
@@ -274,6 +287,47 @@ function TrilhaCard({ t, destaque, onIniciar, onCertificados }: {
           </button>
         )}
       </div>
+    </Card>
+  )
+}
+
+/** Formulário: uma etapa só, sem certificado — cada vez que responde, soma pontos no ranking. */
+function FormularioCard({ t, destaque, onIniciar }: { t: Trilha; destaque: boolean; onIniciar: () => void }) {
+  const n = t.niveis[0]
+  const total = n?.questoes ?? 0
+  return (
+    <Card className={`flex flex-col ${destaque ? 'ring-2 ring-brand-500' : ''}`}>
+      <div className="flex items-start gap-3">
+        <div className="h-11 w-11 rounded-xl bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center text-amber-600 shrink-0">
+          <ClipboardList size={20} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-start justify-between gap-2">
+            <h3 className="font-display font-semibold text-sm text-ink-900 dark:text-white">{t.titulo}</h3>
+            <Badge tone="info">{t.categoria}</Badge>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">{t.descricao}</p>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-3 text-xs text-slate-400">
+        <span className="inline-flex items-center gap-1"><HelpCircle size={12} /> {total} {total === 1 ? 'questão' : 'questões'}</span>
+        {t.tempo_min > 0 && <span className="inline-flex items-center gap-1"><Clock size={12} /> {t.tempo_min} min</span>}
+        <span className="inline-flex items-center gap-1"><Star size={12} /> até +{t.pontos_max} pts</span>
+      </div>
+
+      <div className="mt-3">
+        <Button className="w-full justify-center" disabled={!n?.disponivel} onClick={onIniciar}>
+          {n?.disponivel ? <Play size={14} /> : <Lock size={14} />}
+          {!n?.disponivel ? 'Em breve' : n.tentativas > 0 ? 'Responder de novo' : 'Responder formulário'}
+        </Button>
+      </div>
+
+      <p className="mt-3 text-xs text-slate-400">
+        {n && n.tentativas > 0
+          ? `Seu melhor resultado: ${n.melhor_pontos} pts • `
+          : ''}Formulário: soma pontos no ranking, sem certificado
+      </p>
     </Card>
   )
 }
@@ -350,7 +404,7 @@ function HistoricoDialog({ open, onClose }: { open: boolean; onClose: () => void
           <table className="w-full text-sm">
             <thead>
               <tr className="text-left text-xs uppercase tracking-wide text-slate-400 border-b border-black/5 dark:border-white/10">
-                <th className="py-2 pr-3 font-medium">Data</th><th className="py-2 pr-3 font-medium">Trilha</th>
+                <th className="py-2 pr-3 font-medium">Data</th><th className="py-2 pr-3 font-medium">Quiz</th>
                 <th className="py-2 pr-3 font-medium">Nível</th><th className="py-2 pr-3 font-medium">Acertos</th>
                 <th className="py-2 pr-3 font-medium">Pontos</th><th className="py-2 font-medium">Resultado</th>
               </tr>
@@ -360,12 +414,12 @@ function HistoricoDialog({ open, onClose }: { open: boolean; onClose: () => void
                 <tr key={t.id} className="border-b border-black/5 dark:border-white/5 last:border-0">
                   <td className="py-2 pr-3 text-slate-500 whitespace-nowrap">{t.data?.split('-').reverse().join('/')} {t.hora}</td>
                   <td className="py-2 pr-3">{t.trilha_titulo}</td>
-                  <td className="py-2 pr-3">{t.nivel} <span className="text-xs text-slate-400">#{t.numero}</span></td>
+                  <td className="py-2 pr-3">{t.nivel === NIVEL_UNICO ? 'Formulário' : t.nivel} <span className="text-xs text-slate-400">#{t.numero}</span></td>
                   <td className="py-2 pr-3">{t.acertos}/{t.total}</td>
                   <td className="py-2 pr-3 font-medium">{t.pontos}</td>
                   <td className="py-2">
-                    <Badge tone={t.status === 'expirada' ? 'warning' : t.aprovado ? 'success' : 'danger'}>
-                      {t.status === 'expirada' ? 'Tempo esgotado' : t.aprovado ? 'Aprovado' : 'Reprovado'}
+                    <Badge tone={t.status === 'expirada' ? 'warning' : t.trilha_tipo === 'formulario' || t.aprovado ? 'success' : 'danger'}>
+                      {t.status === 'expirada' ? 'Tempo esgotado' : t.trilha_tipo === 'formulario' ? 'Concluído' : t.aprovado ? 'Aprovado' : 'Reprovado'}
                     </Badge>
                   </td>
                 </tr>

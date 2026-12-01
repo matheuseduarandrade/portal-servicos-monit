@@ -3,19 +3,27 @@ import { useNavigate } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft, Plus, Pencil, Trash2, Loader2, ListChecks, Archive, ArchiveRestore, Download, Mail, Search, HelpCircle, Check,
+  Award, ClipboardList, ClipboardPaste, Wand2, type LucideIcon,
 } from 'lucide-react'
 import { PageHeader, Card, Badge, Button, Input } from '@/components/ui/primitives'
 import { Dialog } from '@/components/ui/dialog'
 import { fetchManuais } from '@/services/biblioteca'
 import { formatDate } from '@/lib/utils'
+import { parsearQuestoes, questaoPronta, distribuirNiveis, type QuestaoParseada } from '@/lib/quizImport'
 import {
-  fetchTrilhas, criarTrilha, atualizarTrilha, fetchQuestoes, criarQuestao, atualizarQuestao, removerQuestao,
+  fetchTrilhas, criarTrilha, atualizarTrilha, fetchQuestoes, criarQuestao, atualizarQuestao, removerQuestao, importarQuestoes,
   fetchTodasTentativas, fetchTodosCertificados, baixarCertificado, reenviarCertificado,
-  CATEGORIAS_QUIZ, NIVEIS_QUIZ, type NivelQuiz, type QuestaoAdmin, type Trilha, type TrilhaInput,
+  CATEGORIAS_QUIZ, NIVEIS_QUIZ, NIVEL_UNICO, type NivelQuiz, type QuestaoAdmin, type TipoQuiz, type Trilha, type TrilhaInput,
 } from '@/services/quiz'
 
 const SELECT = 'w-full rounded-lg border border-slate-300 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-sm'
+const LETRAS = ['A', 'B', 'C', 'D', 'E']
 type Aba = 'trilhas' | 'tentativas' | 'certificados'
+
+const TIPOS_QUIZ: { id: TipoQuiz; titulo: string; desc: string; Icon: LucideIcon }[] = [
+  { id: 'trilha', titulo: 'Trilha com certificado', desc: '3 etapas (Fácil, Médio e Difícil). Quem passa nas 3 recebe o certificado.', Icon: Award },
+  { id: 'formulario', titulo: 'Formulário com pontos', desc: '1 etapa só, por exemplo 10 questões. Não gera certificado, mas soma pontos no ranking.', Icon: ClipboardList },
+]
 
 export default function QuizAdmin() {
   const navigate = useNavigate()
@@ -25,11 +33,11 @@ export default function QuizAdmin() {
     <div>
       <PageHeader
         title="Gerenciar Quiz"
-        subtitle="Trilhas, banco de questões, histórico de tentativas e certificados."
+        subtitle="Trilhas, formulários, banco de questões, histórico de tentativas e certificados."
         action={<Button variant="outline" onClick={() => navigate('/quiz')}><ArrowLeft size={14} /> Voltar ao Quiz</Button>}
       />
       <div className="flex gap-2 mb-6">
-        {([['trilhas', 'Trilhas e questões'], ['tentativas', 'Tentativas'], ['certificados', 'Certificados']] as [Aba, string][]).map(([id, label]) => (
+        {([['trilhas', 'Quizzes e questões'], ['tentativas', 'Tentativas'], ['certificados', 'Certificados']] as [Aba, string][]).map(([id, label]) => (
           <button key={id} onClick={() => setAba(id)}
             className={`px-4 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
               aba === id ? 'bg-brand-600 text-white border-brand-600'
@@ -63,7 +71,7 @@ function TrilhasTab() {
   return (
     <div>
       <div className="flex justify-end mb-4">
-        <Button onClick={() => setNovaAberta(true)}><Plus size={15} /> Nova trilha</Button>
+        <Button onClick={() => setNovaAberta(true)}><Plus size={15} /> Novo quiz</Button>
       </div>
 
       {isLoading ? (
@@ -71,8 +79,8 @@ function TrilhasTab() {
       ) : trilhas.length === 0 ? (
         <div className="text-center py-16 text-slate-400">
           <HelpCircle size={36} className="mx-auto mb-3 opacity-30" />
-          <p className="text-sm">Nenhuma trilha criada.</p>
-          <p className="text-xs mt-1 text-brand-500">Cada manual do Fórum pode ter uma trilha com 3 níveis.</p>
+          <p className="text-sm">Nenhum quiz criado.</p>
+          <p className="text-xs mt-1 text-brand-500">Crie uma trilha com certificado (3 etapas) ou um formulário de pontos (1 etapa).</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -83,14 +91,22 @@ function TrilhasTab() {
                   <div className="flex items-center gap-2">
                     <h3 className="font-semibold text-ink-900 dark:text-white">{t.titulo}</h3>
                     <Badge tone="info">{t.categoria}</Badge>
+                    {t.tipo === 'formulario' ? <Badge>Formulário • só pontos</Badge> : <Badge tone="success">Trilha • certificado</Badge>}
                     {!t.ativo && <Badge tone="warning">Arquivada</Badge>}
                   </div>
                   <p className="text-xs text-slate-400 mt-1">
-                    Manual: {t.manual_titulo ?? '—'} • nota mínima {t.nota_minima}% • {t.tempo_min ? `${t.tempo_min} min por nível` : 'sem limite de tempo'}
-                    {t.carga_horaria ? ` • ${t.carga_horaria}` : ''}
+                    {t.tipo === 'formulario'
+                      ? <>{t.tempo_min ? `${t.tempo_min} min` : 'sem limite de tempo'} • sem certificado • vale até 100 pontos</>
+                      : <>{t.manual_titulo ? `Manual: ${t.manual_titulo} • ` : ''}nota mínima {t.nota_minima}% • {t.tempo_min ? `${t.tempo_min} min por nível` : 'sem limite de tempo'}
+                        {t.carga_horaria ? ` • ${t.carga_horaria}` : ''}</>}
                   </p>
                   <div className="flex flex-wrap gap-2 mt-3">
-                    {t.niveis.map((n) => (
+                    {t.tipo === 'formulario' ? (
+                      <span className={`text-xs rounded-full px-2.5 py-1 border ${
+                        t.niveis[0]?.disponivel ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+                        {t.niveis[0]?.questoes ?? 0} questões{t.niveis[0]?.disponivel ? ' ✓' : ' (cadastre as questões)'}
+                      </span>
+                    ) : t.niveis.map((n) => (
                       <span key={n.nivel} className={`text-xs rounded-full px-2.5 py-1 border ${
                         n.disponivel ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
                         {n.nivel}: {n.questoes}/{t.questoes_por_nivel}{n.disponivel ? ' ✓' : ' (faltam ' + (t.questoes_por_nivel - n.questoes) + ')'}
@@ -111,7 +127,9 @@ function TrilhasTab() {
         </div>
       )}
 
-      <TrilhaDialog open={novaAberta} trilha={null} existentes={trilhas.map((t) => t.manual_id)} onClose={() => setNovaAberta(false)} onSaved={refresh} />
+      {/* Ao criar, já abre a tela de questões: o próximo passo é colar o conteúdo */}
+      <TrilhaDialog open={novaAberta} trilha={null} existentes={trilhas.map((t) => t.manual_id)} onClose={() => setNovaAberta(false)}
+        onSaved={(criada) => { refresh(); if (criada) setQuestoesDe(criada) }} />
       <TrilhaDialog open={!!editando} trilha={editando} existentes={[]} onClose={() => setEditando(null)} onSaved={refresh} />
       {questoesDe && <QuestoesDialog trilha={questoesDe} onClose={() => { setQuestoesDe(null); refresh() }} />}
     </div>
@@ -119,11 +137,14 @@ function TrilhasTab() {
 }
 
 function TrilhaDialog({ open, trilha, existentes, onClose, onSaved }: {
-  open: boolean; trilha: Trilha | null; existentes: string[]; onClose: () => void; onSaved: () => void
+  open: boolean; trilha: Trilha | null; existentes: string[]; onClose: () => void; onSaved: (criada?: Trilha) => void
 }) {
   const novo = !trilha
-  const { data: manuais = [] } = useQuery({ queryKey: ['biblioteca-manuais-todos'], queryFn: () => fetchManuais(), enabled: open && novo })
-  const [form, setForm] = useState<TrilhaInput & { manual_id: string }>({ manual_id: '', titulo: '', categoria: 'Sistemas', nota_minima: 70, tempo_min: 15, carga_horaria: '' })
+  const [tipo, setTipo] = useState<TipoQuiz>('trilha')
+  const formulario = (trilha ? trilha.tipo : tipo) === 'formulario'
+  const VAZIO = { manual_id: '', titulo: '', categoria: 'Sistemas', nota_minima: 70, tempo_min: 15, carga_horaria: '' }
+  const { data: manuais = [] } = useQuery({ queryKey: ['biblioteca-manuais-todos'], queryFn: () => fetchManuais(), enabled: open && novo && !formulario })
+  const [form, setForm] = useState<TrilhaInput & { manual_id: string }>(VAZIO)
   const [erro, setErro] = useState<string | null>(null)
   const [chave, setChave] = useState('')
 
@@ -132,39 +153,65 @@ function TrilhaDialog({ open, trilha, existentes, onClose, onSaved }: {
   if (id !== chave) {
     setChave(id)
     setErro(null)
+    setTipo('trilha')
     setForm(trilha
-      ? { manual_id: trilha.manual_id, titulo: trilha.titulo, categoria: trilha.categoria, nota_minima: trilha.nota_minima, tempo_min: trilha.tempo_min, carga_horaria: trilha.carga_horaria ?? '' }
-      : { manual_id: '', titulo: '', categoria: 'Sistemas', nota_minima: 70, tempo_min: 15, carga_horaria: '' })
+      ? { manual_id: trilha.manual_id ?? '', titulo: trilha.titulo, categoria: trilha.categoria, nota_minima: trilha.nota_minima, tempo_min: trilha.tempo_min, carga_horaria: trilha.carga_horaria ?? '' }
+      : VAZIO)
   }
 
+  const escolherTipo = (t: TipoQuiz) => { setTipo(t); setForm((f) => ({ ...f, tempo_min: t === 'formulario' ? 0 : 15 })) }
+
   const disponiveis = manuais.filter((m) => !existentes.includes(m.id))
+  const semTitulo = !form.titulo?.trim() && !(novo && !formulario && form.manual_id)
   const mut = useMutation({
     mutationFn: () => {
-      const corpo: TrilhaInput = {
-        titulo: form.titulo?.trim() || undefined, categoria: form.categoria, nota_minima: Number(form.nota_minima),
-        tempo_min: Number(form.tempo_min), carga_horaria: form.carga_horaria?.toString().trim() || null,
+      const corpo: TrilhaInput = { titulo: form.titulo?.trim() || undefined, categoria: form.categoria, tempo_min: Number(form.tempo_min) }
+      if (!formulario) {
+        corpo.nota_minima = Number(form.nota_minima)
+        corpo.carga_horaria = form.carga_horaria?.toString().trim() || null
       }
-      return novo ? criarTrilha({ ...corpo, manual_id: form.manual_id }) : atualizarTrilha(trilha!.id, corpo)
+      return novo
+        ? criarTrilha({ ...corpo, tipo, manual_id: !formulario && form.manual_id ? form.manual_id : undefined })
+        : atualizarTrilha(trilha!.id, corpo)
     },
-    onSuccess: () => { onSaved(); onClose() },
+    onSuccess: (res) => { onSaved(novo ? (res as Trilha) : undefined); onClose() },
     onError: (e: unknown) => setErro(e instanceof Error ? e.message : 'Erro ao salvar.'),
   })
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()} title={novo ? 'Nova trilha' : `Editar — ${trilha?.titulo}`} size="md">
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()} title={novo ? 'Novo quiz' : `Editar — ${trilha?.titulo}`} size="md">
       <div className="space-y-4">
         {novo && (
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Manual do Fórum</label>
+            <label className="block text-xs font-medium text-slate-500 mb-1.5">Tipo de quiz</label>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {TIPOS_QUIZ.map(({ id: v, titulo, desc, Icon }) => (
+                <button type="button" key={v} onClick={() => escolherTipo(v)}
+                  className={`text-left rounded-xl border p-3 transition-colors ${
+                    tipo === v ? 'border-brand-500 bg-brand-50 dark:bg-brand-500/10' : 'border-slate-200 dark:border-white/10 hover:border-brand-300'}`}>
+                  <Icon size={18} className={tipo === v ? 'text-brand-600' : 'text-slate-400'} />
+                  <p className="text-sm font-semibold mt-1.5 text-ink-900 dark:text-white">{titulo}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">{desc}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {novo && !formulario && (
+          <div>
+            <label className="block text-xs font-medium text-slate-500 mb-1">Manual do Fórum <span className="text-slate-300">(opcional)</span></label>
             <select value={form.manual_id} onChange={(e) => setForm((f) => ({ ...f, manual_id: e.target.value }))} className={SELECT}>
-              <option value="">{disponiveis.length ? 'Selecione...' : 'Todos os manuais já têm trilha'}</option>
+              <option value="">Sem manual — vou digitar o título</option>
               {disponiveis.map((m) => <option key={m.id} value={m.id}>{m.titulo}</option>)}
             </select>
           </div>
         )}
         <div>
-          <label className="block text-xs font-medium text-slate-500 mb-1">Título {novo && <span className="text-slate-300">(opcional — usa o nome do manual)</span>}</label>
-          <Input value={form.titulo ?? ''} onChange={(e) => setForm((f) => ({ ...f, titulo: e.target.value }))} />
+          <label className="block text-xs font-medium text-slate-500 mb-1">
+            Título {novo && !formulario && form.manual_id && <span className="text-slate-300">(opcional — usa o nome do manual)</span>}
+          </label>
+          <Input value={form.titulo ?? ''} onChange={(e) => setForm((f) => ({ ...f, titulo: e.target.value }))}
+            placeholder={formulario ? 'Ex: Formulário sobre o TRULS' : ''} />
         </div>
         <div className="grid grid-cols-2 gap-4">
           <div>
@@ -174,23 +221,33 @@ function TrilhaDialog({ open, trilha, existentes, onClose, onSaved }: {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Carga horária <span className="text-slate-300">(opcional)</span></label>
-            <Input value={form.carga_horaria ?? ''} onChange={(e) => setForm((f) => ({ ...f, carga_horaria: e.target.value }))} placeholder="Ex: 4 horas" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Nota mínima por nível (%)</label>
-            <Input type="number" min={1} max={100} value={form.nota_minima} onChange={(e) => setForm((f) => ({ ...f, nota_minima: Number(e.target.value) }))} />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Tempo por nível (min, 0 = sem limite)</label>
+            <label className="block text-xs font-medium text-slate-500 mb-1">
+              {formulario ? 'Tempo limite (min, 0 = sem limite)' : 'Tempo por nível (min, 0 = sem limite)'}
+            </label>
             <Input type="number" min={0} max={180} value={form.tempo_min} onChange={(e) => setForm((f) => ({ ...f, tempo_min: Number(e.target.value) }))} />
           </div>
+          {!formulario && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Nota mínima por nível (%)</label>
+                <Input type="number" min={1} max={100} value={form.nota_minima} onChange={(e) => setForm((f) => ({ ...f, nota_minima: Number(e.target.value) }))} />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 mb-1">Carga horária <span className="text-slate-300">(opcional)</span></label>
+                <Input value={form.carga_horaria ?? ''} onChange={(e) => setForm((f) => ({ ...f, carga_horaria: e.target.value }))} placeholder="Ex: 4 horas" />
+              </div>
+            </>
+          )}
         </div>
-        <p className="text-xs text-slate-400">Cada nível sorteia 10 questões do banco e vale até 100 pontos. O certificado sai ao ser aprovado nos 3 níveis.</p>
+        <p className="text-xs text-slate-400">
+          {formulario
+            ? 'O formulário mostra todas as questões cadastradas e vale até 100 pontos (proporcional aos acertos). Não gera certificado. Depois de salvar, você já cola as questões.'
+            : 'Cada nível sorteia 10 questões do banco e vale até 100 pontos. O certificado sai ao ser aprovado nos 3 níveis. Depois de salvar, você já cola as questões.'}
+        </p>
         {erro && <p className="text-xs text-red-500">{erro}</p>}
         <div className="flex gap-3 pt-1">
-          <Button onClick={() => mut.mutate()} disabled={mut.isPending || (novo && !form.manual_id)}>
-            {mut.isPending && <Loader2 size={14} className="animate-spin" />} Salvar
+          <Button onClick={() => mut.mutate()} disabled={mut.isPending || semTitulo}>
+            {mut.isPending && <Loader2 size={14} className="animate-spin" />} {novo ? 'Criar e adicionar questões' : 'Salvar'}
           </Button>
           <Button variant="outline" onClick={onClose}>Cancelar</Button>
         </div>
@@ -202,38 +259,62 @@ function TrilhaDialog({ open, trilha, existentes, onClose, onSaved }: {
 // ── Banco de questões ───────────────────────────────────────────────────────
 function QuestoesDialog({ trilha, onClose }: { trilha: Trilha; onClose: () => void }) {
   const qc = useQueryClient()
+  const formulario = trilha.tipo === 'formulario'
   const [nivel, setNivel] = useState<NivelQuiz>('Fácil')
-  const [editando, setEditando] = useState<QuestaoAdmin | 'nova' | null>(null)
+  const [editando, setEditando] = useState<QuestaoAdmin | 'nova' | 'importar' | null>(null)
+  const [aviso, setAviso] = useState<string | null>(null)
+  const nivelAtual: NivelQuiz = formulario ? NIVEL_UNICO : nivel
 
   const { data: todas = [], isLoading } = useQuery({ queryKey: ['quiz-questoes', trilha.id], queryFn: () => fetchQuestoes(trilha.id) })
   const refresh = () => qc.invalidateQueries({ queryKey: ['quiz-questoes', trilha.id] })
   const mutRemover = useMutation({ mutationFn: removerQuestao, onSuccess: refresh })
 
-  const doNivel = todas.filter((q) => q.nivel === nivel)
+  const doNivel = formulario ? todas : todas.filter((q) => q.nivel === nivel)
   const cont = (n: NivelQuiz) => todas.filter((q) => q.nivel === n).length
 
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Questões — ${trilha.titulo}`} description="Cada nível precisa de pelo menos 10 questões ativas. Cada tentativa sorteia 10." size="lg">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="flex gap-2">
-          {NIVEIS_QUIZ.map((n) => (
-            <button key={n} onClick={() => { setNivel(n); setEditando(null) }}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
-                nivel === n ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-brand-400'}`}>
-              {n} <span className="opacity-70">({cont(n)})</span>
-            </button>
-          ))}
+    <Dialog open onOpenChange={(o) => !o && onClose()} title={`Questões — ${trilha.titulo}`}
+      description={formulario
+        ? 'Formulário: todas as questões abaixo aparecem para quem responder. Não gera certificado, só pontos.'
+        : 'Cada nível precisa de pelo menos 10 questões ativas. Cada tentativa sorteia 10.'} size="lg">
+      {editando !== 'importar' && (
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          {formulario ? (
+            <p className="text-sm font-medium text-slate-600 dark:text-slate-300">{todas.length} {todas.length === 1 ? 'questão' : 'questões'}</p>
+          ) : (
+            <div className="flex gap-2">
+              {NIVEIS_QUIZ.map((n) => (
+                <button key={n} onClick={() => { setNivel(n); setEditando(null) }}
+                  className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors ${
+                    nivel === n ? 'bg-brand-600 text-white border-brand-600' : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:border-brand-400'}`}>
+                  {n} <span className="opacity-70">({cont(n)})</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {!editando && (
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => { setAviso(null); setEditando('importar') }}><ClipboardPaste size={14} /> Colar questões</Button>
+              <Button size="sm" variant="outline" onClick={() => { setAviso(null); setEditando('nova') }}><Plus size={14} /> Nova questão</Button>
+            </div>
+          )}
         </div>
-        {!editando && <Button size="sm" onClick={() => setEditando('nova')}><Plus size={14} /> Nova questão</Button>}
-      </div>
+      )}
+      {aviso && !editando && <p className="text-sm text-emerald-600 mb-3 flex items-center gap-1.5"><Check size={15} /> {aviso}</p>}
 
-      {editando ? (
-        <QuestaoForm trilhaId={trilha.id} nivel={nivel} inicial={editando === 'nova' ? null : editando}
+      {editando === 'importar' ? (
+        <ImportarQuestoes trilha={trilha} nivelSugerido={nivel} onCancel={() => setEditando(null)}
+          onSaved={(n) => { refresh(); setAviso(`${n} ${n === 1 ? 'questão salva' : 'questões salvas'}.`); setEditando(null) }} />
+      ) : editando ? (
+        <QuestaoForm trilhaId={trilha.id} nivel={nivelAtual} inicial={editando === 'nova' ? null : editando}
           onCancel={() => setEditando(null)} onSaved={() => { refresh(); setEditando(null) }} />
       ) : isLoading ? (
         <div className="flex justify-center py-10 text-slate-400"><Loader2 size={18} className="animate-spin" /></div>
       ) : doNivel.length === 0 ? (
-        <p className="text-sm text-slate-400 text-center py-10">Nenhuma questão no nível {nivel} ainda.</p>
+        <div className="text-center py-10">
+          <p className="text-sm text-slate-400">{formulario ? 'Nenhuma questão cadastrada ainda.' : `Nenhuma questão no nível ${nivel} ainda.`}</p>
+          <p className="text-xs text-brand-500 mt-1">Use "Colar questões": cole o conteúdo de uma vez e o sistema separa tudo.</p>
+        </div>
       ) : (
         <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
           {doNivel.map((q, i) => (
@@ -260,6 +341,149 @@ function QuestoesDialog({ trilha, onClose }: { trilha: Trilha; onClose: () => vo
         </div>
       )}
     </Dialog>
+  )
+}
+
+const EXEMPLO_COLAR = `1. Qual é a capital do Brasil?
+A) São Paulo
+B) Brasília
+C) Rio de Janeiro
+D) Salvador
+Resposta: B
+
+2. A fibra óptica transmite dados por meio de luz.
+Resposta: V
+
+3. Qual porta o HTTPS usa?
+A) 80
+B) 443 *
+C) 21
+Explicação: O asterisco (*) também marca a correta.`
+
+/** Cola o conteúdo → o sistema separa pergunta, alternativas (A–E) e V/F → o admin só confere e clica na correta. */
+function ImportarQuestoes({ trilha, nivelSugerido, onCancel, onSaved }: {
+  trilha: Trilha; nivelSugerido: NivelQuiz; onCancel: () => void; onSaved: (qtd: number) => void
+}) {
+  const formulario = trilha.tipo === 'formulario'
+  const [texto, setTexto] = useState('')
+  const [lista, setLista] = useState<QuestaoParseada[] | null>(null)
+  const [destino, setDestino] = useState<'auto' | NivelQuiz>(nivelSugerido)
+  const [erro, setErro] = useState<string | null>(null)
+
+  function organizar() {
+    const r = parsearQuestoes(texto)
+    if (!r.length) { setErro('Não encontrei nenhuma questão no texto. Clique em "Ver exemplo" para ver o formato.'); return }
+    if (r.length > 200) { setErro(`Encontrei ${r.length} questões. Cole no máximo 200 por vez.`); return }
+    setErro(null)
+    setDestino(r.length >= 30 ? 'auto' : nivelSugerido)
+    setLista(r)
+  }
+  const marcar = (i: number, c: number) => setLista((l) => l!.map((q, k) => (k === i ? { ...q, correta: c } : q)))
+  const remover = (i: number) => setLista((l) => l!.filter((_, k) => k !== i))
+
+  const prontas = lista ? lista.filter(questaoPronta).length : 0
+  const niveis: NivelQuiz[] = !lista ? [] : formulario ? lista.map(() => NIVEL_UNICO)
+    : destino === 'auto' ? distribuirNiveis(lista.length, NIVEIS_QUIZ) : lista.map(() => destino)
+  const contagem = NIVEIS_QUIZ.map((n) => [n, niveis.filter((x) => x === n).length] as const).filter(([, c]) => c > 0)
+
+  const mut = useMutation({
+    mutationFn: () => importarQuestoes(trilha.id, lista!.map((q, i) => ({
+      nivel: niveis[i], tipo: q.tipo, enunciado: q.enunciado, opcoes: q.opcoes, correta: q.correta as number,
+      explicacao: q.explicacao || undefined,
+    }))),
+    onSuccess: (r) => onSaved(r.importadas),
+    onError: (e: unknown) => setErro(e instanceof Error ? e.message : 'Erro ao salvar as questões.'),
+  })
+
+  // ── Passo 1: colar ──
+  if (!lista) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <label className="text-sm font-medium text-ink-900 dark:text-white">Cole aqui as perguntas e respostas</label>
+          <button type="button" onClick={() => setTexto(EXEMPLO_COLAR)} className="text-xs text-brand-600 hover:underline">Ver exemplo</button>
+        </div>
+        <textarea value={texto} onChange={(e) => { setTexto(e.target.value); setErro(null) }} rows={13} autoFocus
+          placeholder={'1. Pergunta...\nA) alternativa\nB) alternativa\nC) alternativa\nResposta: B\n\n2. Afirmação verdadeira ou falsa...\nResposta: V'}
+          className={SELECT + ' font-mono text-xs leading-relaxed'} />
+        <div className="text-xs text-slate-500 space-y-0.5">
+          <p>• Pode colar tudo de uma vez, de A até E. Perguntas <b>Verdadeiro/Falso</b> não precisam de alternativas.</p>
+          <p>• A correta pode vir em <b>Resposta: B</b>, com um <b>*</b> na alternativa ou num <b>Gabarito: 1-B 2-A 3-V</b> no final.</p>
+          <p>• Se o texto não trouxer a resposta, você marca com um clique na próxima tela.</p>
+        </div>
+        {erro && <p className="text-xs text-red-500">{erro}</p>}
+        <div className="flex gap-3 pt-1">
+          <Button onClick={organizar} disabled={!texto.trim()}><Wand2 size={14} /> Organizar questões</Button>
+          <Button variant="outline" onClick={onCancel}>Cancelar</Button>
+        </div>
+      </div>
+    )
+  }
+
+  // ── Passo 2: conferir e marcar a correta ──
+  const pendentes = lista.length - prontas
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-slate-600 dark:text-slate-300">
+          <b>{lista.length}</b> {lista.length === 1 ? 'questão encontrada' : 'questões encontradas'} •{' '}
+          <span className="text-emerald-600">{prontas} {prontas === 1 ? 'pronta' : 'prontas'}</span>
+          {pendentes > 0 && <span className="text-amber-600"> • {pendentes} {pendentes === 1 ? 'precisa' : 'precisam'} de atenção</span>}
+        </p>
+        <button type="button" onClick={() => { setLista(null); setErro(null) }} className="text-xs text-brand-600 hover:underline">← Voltar ao texto</button>
+      </div>
+
+      <div className="space-y-2 max-h-[48vh] overflow-y-auto pr-1">
+        {lista.map((q, i) => (
+          <div key={i} className={`rounded-lg border p-3 ${
+            q.erros.length ? 'border-red-300 bg-red-50/60 dark:bg-red-500/5'
+              : q.correta === null ? 'border-amber-300 bg-amber-50/60 dark:bg-amber-500/5'
+                : 'border-slate-200 dark:border-white/10'}`}>
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-sm font-medium text-ink-900 dark:text-white min-w-0">
+                <span className="text-slate-400">{i + 1}.</span> {q.enunciado || <em className="text-slate-400">(sem enunciado)</em>}{' '}
+                <span className="align-middle"><Badge>{q.tipo === 'vf' ? 'V ou F' : 'A–E'}</Badge></span>
+              </p>
+              <button type="button" onClick={() => remover(i)} title="Descartar esta questão"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 shrink-0"><Trash2 size={14} /></button>
+            </div>
+            <div className="mt-2 space-y-0.5">
+              {q.opcoes.map((o, k) => (
+                <label key={k} className={`flex items-start gap-2 text-xs cursor-pointer rounded px-1.5 py-1 ${
+                  q.correta === k ? 'text-emerald-700 dark:text-emerald-400 font-medium bg-emerald-50 dark:bg-emerald-500/10' : 'text-slate-600 dark:text-slate-300'}`}>
+                  <input type="radio" name={`imp-${i}`} checked={q.correta === k} onChange={() => marcar(i, k)} className="accent-emerald-600 mt-0.5" />
+                  <span className="font-semibold w-4 shrink-0">{q.tipo === 'vf' ? (k === 0 ? 'V' : 'F') : LETRAS[k]}</span>
+                  <span>{o}</span>
+                </label>
+              ))}
+            </div>
+            {q.correta === null && !q.erros.length && <p className="text-xs text-amber-600 mt-1.5">Clique na alternativa correta.</p>}
+            {q.erros.map((e) => <p key={e} className="text-xs text-red-600 mt-1.5">{e} Corrija no texto (← Voltar ao texto) ou descarte.</p>)}
+            {q.avisos.map((a) => <p key={a} className="text-xs text-amber-600 mt-1">{a}</p>)}
+          </div>
+        ))}
+      </div>
+
+      {!formulario && lista.length > 0 && (
+        <div>
+          <label className="block text-xs font-medium text-slate-500 mb-1">Em qual nível salvar?</label>
+          <select value={destino} onChange={(e) => setDestino(e.target.value as 'auto' | NivelQuiz)} className={SELECT}>
+            <option value="auto">Dividir entre Fácil, Médio e Difícil (na ordem do texto)</option>
+            {NIVEIS_QUIZ.map((n) => <option key={n} value={n}>Tudo no nível {n}</option>)}
+          </select>
+          <p className="text-xs text-slate-400 mt-1">{contagem.map(([n, c]) => `${n}: ${c}`).join(' • ')}</p>
+        </div>
+      )}
+
+      {erro && <p className="text-xs text-red-500">{erro}</p>}
+      <div className="flex flex-wrap items-center gap-3 pt-1">
+        <Button onClick={() => mut.mutate()} disabled={mut.isPending || lista.length === 0 || prontas !== lista.length}>
+          {mut.isPending && <Loader2 size={14} className="animate-spin" />} Salvar {lista.length} {lista.length === 1 ? 'questão' : 'questões'}
+        </Button>
+        <Button variant="outline" onClick={onCancel} disabled={mut.isPending}>Cancelar</Button>
+        {pendentes > 0 && <span className="text-xs text-amber-600">Resolva as {pendentes} pendentes para salvar.</span>}
+      </div>
+    </div>
   )
 }
 
@@ -300,7 +524,7 @@ function QuestaoForm({ trilhaId, nivel, inicial, onCancel, onSaved }: {
       </div>
 
       <div>
-        <label className="block text-xs font-medium text-slate-500 mb-1">Enunciado ({nivel})</label>
+        <label className="block text-xs font-medium text-slate-500 mb-1">Enunciado{nivel !== NIVEL_UNICO && ` (${nivel})`}</label>
         <textarea value={enunciado} onChange={(e) => setEnunciado(e.target.value)} rows={2} className={SELECT} />
       </div>
 
@@ -367,7 +591,7 @@ function TentativasTab() {
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar colaborador..." className="pl-9" />
         </div>
         <select value={trilhaId} onChange={(e) => setTrilhaId(e.target.value)} className={SELECT + ' !w-56'}>
-          <option value="">Todas as trilhas</option>
+          <option value="">Todos os quizzes</option>
           {trilhas.map((t) => <option key={t.id} value={t.id}>{t.titulo}</option>)}
         </select>
         <Button type="submit" variant="outline">Filtrar</Button>
@@ -391,11 +615,11 @@ function TentativasTab() {
                   <td className="py-2 pr-3 whitespace-nowrap text-slate-500">{t.data?.split('-').reverse().join('/')} {t.hora}</td>
                   <td className="py-2 pr-3">{t.usuario?.nome ?? '—'}{t.usuario?.excluido && <span className="text-xs text-slate-400"> (arquivado)</span>}</td>
                   <td className="py-2 pr-3">{t.trilha_titulo}</td>
-                  <td className="py-2 pr-3">{t.nivel} <span className="text-xs text-slate-400">#{t.numero}</span></td>
+                  <td className="py-2 pr-3">{t.nivel === NIVEL_UNICO ? 'Formulário' : t.nivel} <span className="text-xs text-slate-400">#{t.numero}</span></td>
                   <td className="py-2 pr-3">{t.acertos}</td>
                   <td className="py-2 pr-3">{t.erros}</td>
                   <td className="py-2 pr-3 font-medium">{t.pontos}</td>
-                  <td className="py-2"><Badge tone={t.status === 'expirada' ? 'warning' : t.aprovado ? 'success' : 'danger'}>{t.status === 'expirada' ? 'Tempo esgotado' : t.aprovado ? 'Aprovado' : 'Reprovado'}</Badge></td>
+                  <td className="py-2"><Badge tone={t.status === 'expirada' ? 'warning' : t.trilha_tipo === 'formulario' || t.aprovado ? 'success' : 'danger'}>{t.status === 'expirada' ? 'Tempo esgotado' : t.trilha_tipo === 'formulario' ? 'Concluído' : t.aprovado ? 'Aprovado' : 'Reprovado'}</Badge></td>
                 </tr>
               ))}
             </tbody>

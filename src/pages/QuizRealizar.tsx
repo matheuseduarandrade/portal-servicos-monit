@@ -107,7 +107,7 @@ function Fazendo({ data, onFinalizado, onSair }: { data: TentativaIniciada; onFi
     <div className="max-w-2xl mx-auto">
       <div className="flex items-center justify-between mb-4">
         <div>
-          <p className="text-xs text-slate-400">{data.trilha.titulo} • Nível {data.nivel} • Tentativa {data.numero}</p>
+          <p className="text-xs text-slate-400">{data.trilha.titulo}{data.nivel !== 'Único' ? ` • Nível ${data.nivel}` : ''} • Tentativa {data.numero}</p>
           <h1 className="text-lg font-semibold text-ink-900 dark:text-white">Questão {idx + 1} de {total}</h1>
         </div>
         {restante !== null && (
@@ -186,8 +186,9 @@ function Fazendo({ data, onFinalizado, onSair }: { data: TentativaIniciada; onFi
 // ── Resultado ────────────────────────────────────────────────────────────────
 function Resultado({ r, titulo, onNovamente, onVoltar }: { r: ResultadoQuiz; titulo: string; onNovamente: () => void; onVoltar: () => void }) {
   const t = r.tentativa
+  const formulario = t.nivel === 'Único'          // formulário: sem aprovado/reprovado e sem certificado
   const [celebrar, setCelebrar] = useState(!!r.certificado)
-  const tom = r.expirada ? 'amber' : t.aprovado ? 'emerald' : 'red'
+  const tom = r.expirada ? 'amber' : formulario || t.aprovado ? 'emerald' : 'red'
   const cores: Record<string, string> = {
     amber: 'border-amber-200 bg-amber-50 text-amber-700',
     emerald: 'border-emerald-200 bg-emerald-50 text-emerald-700',
@@ -197,24 +198,26 @@ function Resultado({ r, titulo, onNovamente, onVoltar }: { r: ResultadoQuiz; tit
   return (
     <div className="max-w-2xl mx-auto">
       <Card className="text-center">
-        <p className="text-xs text-slate-400">{titulo} • Nível {t.nivel} • Tentativa {t.numero}</p>
+        <p className="text-xs text-slate-400">{titulo}{formulario ? '' : ` • Nível ${t.nivel}`} • Tentativa {t.numero}</p>
         <div className={`mx-auto mt-4 h-28 w-28 rounded-full border-4 flex flex-col items-center justify-center ${cores[tom]}`}>
           <span className="text-3xl font-bold">{t.percentual}%</span>
           <span className="text-[11px]">{t.acertos}/{t.total} acertos</span>
         </div>
         <h2 className="text-xl font-semibold mt-4 text-ink-900 dark:text-white">
-          {r.expirada ? 'Tempo esgotado' : t.aprovado ? 'Você foi aprovado!' : 'Ainda não foi dessa vez'}
+          {r.expirada ? 'Tempo esgotado' : formulario ? 'Formulário concluído!' : t.aprovado ? 'Você foi aprovado!' : 'Ainda não foi dessa vez'}
         </h2>
         <p className="text-sm text-slate-500 mt-1">
           {r.expirada
             ? 'O tempo acabou antes do envio, então esta tentativa não pontuou. Você pode tentar de novo.'
-            : t.aprovado
+            : formulario
+              ? `Você fez ${t.pontos} de 100 pontos. Eles já entraram no ranking.`
+              : t.aprovado
               ? `Você conquistou ${t.pontos} pontos neste nível.`
               : `Você fez ${t.pontos} pontos. Para ser aprovado é preciso pelo menos ${t.nota_minima}%.`}
         </p>
         <p className="text-xs text-slate-400 mt-1">Registrado em {t.data?.split('-').reverse().join('/')} às {t.hora}</p>
         <div className="flex flex-wrap justify-center gap-3 mt-5">
-          <Button onClick={onNovamente}><RotateCcw size={14} /> Tentar novamente</Button>
+          <Button onClick={onNovamente}><RotateCcw size={14} /> {formulario ? 'Responder de novo' : 'Tentar novamente'}</Button>
           <Button variant="outline" onClick={onVoltar}><ArrowLeft size={14} /> Voltar ao Quiz</Button>
         </div>
       </Card>
